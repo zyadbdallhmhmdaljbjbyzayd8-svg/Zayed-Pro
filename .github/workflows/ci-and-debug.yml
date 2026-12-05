@@ -1,0 +1,76 @@
+name: CI & Debug APK
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ "feat/**", "fix/**", "chore/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 35
+          build-tools: "35.0.0"
+
+      - name: Restore google-services.json from Secret
+        if: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+        run: |
+          mkdir -p app
+          printf "%s" "${{ secrets.GOOGLE_SERVICES_JSON }}" > app/google-services.json
+
+      - name: Basic security check
+        run: |
+          set -e
+          if git ls-files | grep -E '\.(jks|keystore|p12|pfx)$|google-services\.json$'; then
+            echo "ERROR: Sensitive file tracked in git!"
+            exit 1
+          fi
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests, lint, and assembleDebug
+        uses: gradle/gradle-build-action@v3
+        with:
+          arguments: testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace
+
+      - name: Cleanup temporary google-services.json
+        if: always()
+        run: rm -f app/google-services.json
+
+      - name: Upload Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results*.html
+            app/build/reports/lint-results*.xml
+
+      - name: Upload Debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zayed-pro-debug-apk
+          retention-days: 14
+          path: app/build/outputs/apk/debug/*.apk

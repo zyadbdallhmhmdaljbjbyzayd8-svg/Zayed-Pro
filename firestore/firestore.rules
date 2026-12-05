@@ -1,25 +1,38 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     match /users/{userId} {
-      allow read, write: if signedIn() && request.auth.uid == userId;
+      allow read, create, update: if isOwner(userId);
+      allow delete: if false;
 
       match /customers/{customerId} {
-        allow read, write: if signedIn() && request.auth.uid == userId;
-
-        match /transactions/{transactionId} {
-          allow read, write: if signedIn() && request.auth.uid == userId;
-        }
+        allow read, create, update, delete: if isOwner(userId);
       }
 
-      match /settings/{settingId} {
-        allow read, write: if signedIn() && request.auth.uid == userId;
+      match /transactions/{transactionId} {
+        allow read, create: if isOwner(userId)
+          && request.resource.data.ownerUid == userId
+          && request.resource.data.customerId is string
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow update, delete: if false;
       }
+
+      match /reminder_settings/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
