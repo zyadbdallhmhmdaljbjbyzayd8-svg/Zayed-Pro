@@ -150,14 +150,31 @@ class FirebaseLedgerRepository(
                 type = TransactionType.PAYMENT,
                 createdAtEpochMillis = if (transaction.createdAtEpochMillis == 0L) System.currentTimeMillis() else transaction.createdAtEpochMillis
             )
-            firestore.runTransaction { tx ->
-                val snap = tx.get(
-                    transactionsCollection(ownerUid).whereEqualTo("customerId", transaction.customerId)
+            val existingSnapshot = transactionsCollection(ownerUid)
+                .whereEqualTo("customerId", transaction.customerId)
+                .get()
+                .await()
+
+            val existing = existingSnapshot.documents.mapNotNull { doc ->
+                doc.toObject(DebtTransaction::class.java)?.copy(
+                    id = doc.id,
+                    ownerUid = ownerUid
                 )
-                val existing = snap.documents.mapNotNull { it.toObject(DebtTransaction::class.java) }
-                val currentBalance = FinancialLedgerEngine.calculateSummary(existing).remainingBalance
-                FinancialLedgerEngine.validatePayment(currentBalance, transaction.amount).getOrThrow()
-                tx.set(transactionsCollection(ownerUid).document(docId), safePayment)
+            }
+
+            val currentBalance =
+                FinancialLedgerEngine.calculateSummary(existing).remainingBalance
+
+            FinancialLedgerEngine.validatePayment(
+                currentBalance,
+                transaction.amount
+            ).getOrThrow()
+
+            firestore.runTransaction { tx ->
+                tx.set(
+                    transactionsCollection(ownerUid).document(docId),
+                    safePayment
+                )
             }.await()
             safePayment
         }
